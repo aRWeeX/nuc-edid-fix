@@ -35,7 +35,18 @@ sed -i "s| $PARAMS_TO_REMOVE||g" "$GRUB_FILE"
 sed -i "s|$PARAMS_TO_REMOVE ||g" "$GRUB_FILE"
 sed -i "s|$PARAMS_TO_REMOVE||g" "$GRUB_FILE"
 
-# 3. Rebuild boot files
+# 3. Remove the Wayland autostart override script
+SUDO_USER=$(logname 2>/dev/null)
+if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
+    USER_HOME=$(eval echo ~$SUDO_USER)
+    AUTOSTART_FILE="$USER_HOME/.config/autostart/force-scale.desktop"
+    if [ -f "$AUTOSTART_FILE" ]; then
+        echo "Removing Wayland autostart scaling script..."
+        rm -f "$AUTOSTART_FILE"
+    fi
+fi
+
+# 4. Rebuild boot files
 echo "Updating GRUB..."
 update-grub
 

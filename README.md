@@ -5,19 +5,19 @@ This repository contains automated Bash scripts to fix a hardware handshake bug 
 ## The Problem
 
 - **Handshake Drop:** When modern displays enter standby, they completely cut power to their EDID and Hot-Plug Detect (HPD) lines. The Intel NUC registers this as a physical disconnect, dropping active output configurations.
-- **Corrupt Extension Metadata:** Display firmware often includes an HDMI Forum Data Block signaling 3 extension blocks (4 blocks total / 512 bytes), despite the EEPROM physically containing only 256 bytes (2 blocks).
-- **User-Space Parser Crashes:** Zero-padded dummy blocks satisfy the kernel DRM driver but trigger heap corruption (`malloc_consolidate`) in Qt / `libkscreen` (`kscreen-doctor`), causing KDE Plasma to discard monitor layout profiles and reset 200% scaling to 100% on cold reboots.
+- **Corrupt Extension Metadata:** Display firmware updates (especially on TCL / Beyond TV sets) often hardcode an HDMI Forum Data Block signaling 3 extension blocks (`0xe2 0x78 0x03`), pointing to blocks that don't exist within the standard 256-byte payload.
+- **KScreen Memory Crash:** When KDE Plasma's `libkscreen` strictly parses this malformed metadata on a cold boot, it triggers a catastrophic heap memory corruption (`malloc_consolidate(): unaligned fastbin chunk detected`). This aborts the parse, forces KDE to discard the monitor profile, and resets 200% scaling to 100%.
+- **Wayland Race Condition:** Even with a clean EDID, KDE Plasma Wayland starts so fast on a cold boot that it queries the monitor before the graphics driver fully initializes the connection, temporarily assuming a 100% legacy fallback.
 
 ## The Solution
 
-These scripts implement a sanitized **Kernel EDID Spoofing** workflow:
+These scripts implement a dual-layer fix: **Kernel EDID Spoofing** for the handshake bug, and **Wayland Autostart Injection** for the scaling retention.
 
 1. Extracts the live EDID profile while the display is connected and active.
-2. Sanitizes the binary down to a valid 256-byte (2-block) CTA-861 payload.
-3. Sets the Extension Block Count (Byte 126) to `1` and neutralizes the HDMI Forum Extension Override byte (`0xe2 0x78 0x03` → `0xe2 0x78 0x01`).
-4. Recalculates both 128-byte block checksums.
-5. Injects an `initramfs` hook to permanently include the sanitized EDID in the early boot RAM disk.
-6. Configures GRUB with `drm.edid_firmware=DP-1:edid/tv-edid.bin video=DP-1:e` to load the profile at boot and keep the display pipeline permanently active.
+2. Neutralizes the crashing HDMI Forum Extension Override (`0xe2 0x78 0x03`) by surgically zero-padding it to `0x00 0x00 0x00` (Audio Block 0). This eliminates the `malloc` crash in Qt while perfectly preserving the cryptographic hash length and array offsets of the monitor profile.
+3. Installs a Wayland-native `.desktop` autostart script that waits for the compositor to settle, then fires `kscreen-doctor` to forcefully assert a 200% layout, completely bypassing the cold-boot race condition.
+4. Injects an `initramfs` hook to permanently include the sanitized EDID in the early boot RAM disk.
+5. Configures GRUB with `drm.edid_firmware=DP-1:edid/tv-edid.bin video=DP-1:e` to load the profile at boot and keep the display pipeline permanently active.
 
 ---
 
@@ -67,4 +67,4 @@ sudo ./remove-edid-fix.sh
 
 - **Target Port:** `DP-1` (standard for Intel NUC Type-C / DP-to-HDMI outputs).
 - **Structure Validation:** Restricts payload to Base EDID (Block 0) + CTA-861 Extension (Block 1) while preserving all HDR, audio formats, and 4K/120Hz modes without dummy padding.
-- **Session Stability:** Eliminates `kscreen-doctor` / `libkscreen` crashes during user login, permanently preserving desktop scale settings across cold restarts.
+- **Session Stability:** Eliminates the `kscreen-doctor` / `libkscreen` `malloc_consolidate` memory crash, and uses native `.desktop` session scheduling to permanently preserve desktop scale settings across cold restarts.
